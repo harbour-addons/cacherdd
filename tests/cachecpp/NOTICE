@@ -1,0 +1,5 @@
+CacheRDD C++ read-only compatibility probe
+Based on https://github.com/caretdev/go-irisnative at 97ff78dcce8a0a3fcb8cf7a677bc1d8b3504e3e2
+Apache License 2.0, see LICENSE.
+Adapted protocol framing, login field layout, encoding and class call format.
+Ported to C++17 with optional OpenSSL TLS, strict limits, timeouts, error handling and fixed read-only calls.
