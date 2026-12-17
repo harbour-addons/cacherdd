@@ -1996,70 +1996,87 @@ STATIC FUNCTION CACHE_UNLOCK( nWA,nRecord )
 #define UR_ORI_NEWVAL                           5
 #define UR_ORI_ALLTAGS                          6
 */
+// Resolve a metadata query without changing the controlling order.
+// Cache strips underscores from tag names when opening an order.
+STATIC FUNCTION CACHE_ORDERINDEX( aOrders, nCurrent, xTag, cBag )
+   LOCAL n, cTag
+
+   IF ValType( xTag ) == "C" .AND. ! Empty( xTag )
+      cTag := Upper( AllTrim( xTag ) )
+      FOR n := 1 TO Len( aOrders )
+         IF ( Upper( aOrders[ n, OI_NAME ] ) == cTag .OR. ;
+              Upper( aOrders[ n, OI_NAME ] ) == StrTran( cTag, "_", "" ) ) .AND. ;
+            ( Empty( cBag ) .OR. Upper( aOrders[ n, OI_BAGNAME ] ) == Upper( cBag ) )
+            RETURN n
+         ENDIF
+      NEXT
+      RETURN 0
+   ENDIF
+
+   n := iif( ValType( xTag ) == "N", xTag, nCurrent )
+   IF n > 0 .AND. n <= Len( aOrders ) .AND. ;
+      ( Empty( cBag ) .OR. Upper( aOrders[ n, OI_BAGNAME ] ) == Upper( cBag ) )
+      RETURN n
+   ENDIF
+   RETURN 0
+
+
 STATIC FUNCTION CACHE_ORDINFO( nWA, nInfo, aOrdInfo )
    LOCAL aWAData := USRRDD_AREADATA( nWA )
    LOCAL aOrder  := aWAData[ WA_ORDINFO ]
-   LOCAL nIndex
+   LOCAL nIndex := CACHE_ORDERINDEX( aOrder, aWAData[ WA_ORDER ], ;
+                                    aOrdInfo[ UR_ORI_TAG ], aOrdInfo[ UR_ORI_BAG ] )
 
    DO CASE
-   CASE nInfo == DBOI_CONDITION                              //  1
-      IF aOrdInfo[ 2 ] == NIL
-         nIndex := aWAData[ WA_ORDER ]
-      ELSE
-         nIndex := aOrdInfo[ 2 ]
-      ENDIF
-      IF ( nIndex  > 0 .AND. nIndex <= Len( aWAData[ WA_ORDINFO ] ) )
+   CASE nInfo == DBOI_CONDITION
+      IF nIndex > 0
          aOrdInfo[ UR_ORI_RESULT ] := aOrder[ nIndex, OI_CONDITION ]
       ENDIF
-
-   CASE nInfo == DBOI_EXPRESSION                             //  2
-      IF aOrdInfo[ 2 ] == NIL
-         nIndex := aWAData[ WA_ORDER ]
-      ELSE
-         nIndex := aOrdInfo[ 2 ]
+   CASE nInfo == DBOI_EXPRESSION
+      IF nIndex > 0
+         aOrdInfo[ UR_ORI_RESULT ] := aOrder[ nIndex, OI_EXPRESSION ]
       ENDIF
-      IF ( nIndex  > 0 .AND. nIndex <= Len( aWAData[ WA_ORDINFO ] ) )
-         aOrdInfo[ UR_ORI_RESULT ] := Upper( aOrder[ nIndex, OI_EXPRESSION ] )
-      ENDIF
-
-   CASE nInfo == DBOI_POSITION                               //  3
-      aOrdInfo[ UR_ORI_RESULT ] := Recno()                   // CacheOrdKeyNo( nWA )
-
-   CASE nInfo == DBOI_RECNO                                  //  4
-      aOrdInfo[ UR_ORI_RESULT ] := RecNo()                   // LastRec()
-
-   CASE nInfo == DBOI_NAME                                   //  5
-      IF aOrdInfo[ 2 ] == NIL
-         nIndex := aWAData[ WA_ORDER ]
-      ELSE
-         nIndex := aOrdInfo[ 2 ]
-      ENDIF
-      IF ( nIndex  > 0 .AND. nIndex <= Len( aWAData[ WA_ORDINFO ] ) )
+   CASE nInfo == DBOI_POSITION .OR. nInfo == DBOI_RECNO
+      aOrdInfo[ UR_ORI_RESULT ] := RecNo()
+   CASE nInfo == DBOI_NAME
+      IF nIndex > 0
          aOrdInfo[ UR_ORI_RESULT ] := aOrder[ nIndex, OI_NAME ]
       ENDIF
-
-   CASE nInfo == DBOI_NUMBER                                 //  6
-      aOrdInfo[ UR_ORI_RESULT ] := aWAData[ WA_ORDER ]
-
-   //CASE nInfo == DBOI_BAGNAME                              //  7
-   //CASE nInfo == DBOI_BAGEXT                               //  8
-
-   CASE nInfo == DBOI_ORDERCOUNT                             //  9
-      aOrdInfo[ UR_ORI_RESULT ] := Len( aWAData[ WA_ORDINFO ] )
-
-   //CASE nInfo == FILEHANDLE                                // 10
-   CASE nInfo == DBOI_ISCOND                                 // 11
-      IF aOrdInfo[ 2 ] == NIL
-         nIndex := aWAData[ WA_ORDER ]
-      ELSE
-         nIndex := aOrdInfo[ 2 ]
+   CASE nInfo == DBOI_NUMBER
+      aOrdInfo[ UR_ORI_RESULT ] := nIndex
+   CASE nInfo == DBOI_BAGNAME
+      IF nIndex > 0
+         aOrdInfo[ UR_ORI_RESULT ] := aOrder[ nIndex, OI_BAGNAME ]
       ENDIF
-      IF ( nIndex  > 0 .AND. nIndex <= Len( aWAData[ WA_ORDINFO ] ) )
+   CASE nInfo == DBOI_ORDERCOUNT
+      aOrdInfo[ UR_ORI_RESULT ] := Len( aOrder )
+   CASE nInfo == DBOI_ISCOND
+      IF nIndex > 0
          aOrdInfo[ UR_ORI_RESULT ] := aOrder[ nIndex, OI_ISCOND ]
+      ENDIF
+   CASE nInfo == DBOI_UNIQUE
+      IF nIndex > 0
+         aOrdInfo[ UR_ORI_RESULT ] := aOrder[ nIndex, OI_UNIQUE ]
+      ENDIF
+   CASE nInfo == DBOI_KEYTYPE
+      IF nIndex > 0
+         aOrdInfo[ UR_ORI_RESULT ] := aOrder[ nIndex, OI_INDEXTYPE ]
+      ENDIF
+   CASE nInfo == DBOI_KEYSIZE
+      IF nIndex > 0
+         aOrdInfo[ UR_ORI_RESULT ] := aOrder[ nIndex, OI_INDEXKEYSIZE ]
       ENDIF
 
    CASE nInfo == DBOI_KEYCOUNT                               // 26
       aOrdInfo[ UR_ORI_RESULT ] := LastRec() // CacheOrdKeyCount( aWAData[ WA_CONXN ], nWA )
+
+   CASE nInfo == DBOI_KEYVAL
+      // Reuse the compiled expression used by scoped navigation. Preserve
+      // the original Harbour type and evaluate in the requested work area.
+      aOrdInfo[ UR_ORI_RESULT ] := NIL
+      IF nIndex > 0 .AND. aWAData[ WA_RECNO ] > 0 .AND. ! ( nWA )->( Eof() )
+         aOrdInfo[ UR_ORI_RESULT ] := ( nWA )->( Eval( aOrder[ nIndex, OI_EXPRESSIONBLOCK ] ) )
+      ENDIF
 
    CASE nInfo == DBOI_SCOPETOP                               // 39
       IF aWAData[ WA_ORDER ] > 0
